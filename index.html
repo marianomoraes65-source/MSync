@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <base target="_top">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>M-Sing Pro - PCP & Etiquetas</title>
+    
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+    
+    <style>
+        :root { 
+            --primary: #009ef7; --secondary: #475569; --success: #15803d;
+            --warning: #b45309; --danger: #b91c1c; --dark: #0f172a;
+            --bg-light: #f8fafc;
+        }
+        
+        body { height: 100vh; margin: 0; overflow: hidden; font-family: 'Segoe UI', system-ui, sans-serif; background: #1e293b; display: flex; flex-direction: column; }
+        
+        /* Layout */
+        .os-titlebar { height: 40px; background: var(--dark); color: #94a3b8; display: flex; align-items: center; justify-content: space-between; padding: 0 15px; border-bottom: 1px solid #334155; }
+        .browser-tabs { background: var(--dark); display: flex; padding: 6px 12px 0 12px; gap: 4px; overflow-x: auto; border-bottom: 3px solid var(--primary); }
+        .b-tab { background: #334155; color: #cbd5e1; padding: 9px 18px; border-radius: 8px 8px 0 0; cursor: pointer; font-size: 0.88rem; font-weight: 600; display: flex; align-items: center; gap: 8px; white-space: nowrap; transition: 0.2s; }
+        .b-tab.active { background: var(--bg-light); color: var(--primary); }
+        .global-toolbar { background: #ffffff; border-bottom: 1px solid #e2e8f0; padding: 10px 20px; display: flex; align-items: center; gap: 15px; z-index: 10; }
+
+        #screens-container { display: flex; flex: 1; overflow: hidden; background: #cbd5e1; }
+        .app-screen { display: none; background: var(--bg-light); height: 100%; flex-direction: column; overflow-y: auto; flex: 1; padding: 20px; }
+        .app-screen.active { display: flex; }
+        
+        /* Tabelas e Inputs */
+        .table-inline-input { border: 1px solid transparent; background: transparent; padding: 2px 5px; font-size: 0.85rem; width: 100%; border-radius: 4px; }
+        .table-inline-input:focus { border-color: var(--primary); background: #ffffff; outline: none; }
+        .pendency-input { color: var(--danger); font-weight: bold; border-bottom: 1px dashed #fecaca; }
+
+        /* Estilo das Etiquetas para Impressão */
+        @media print {
+            body * { visibility: hidden; }
+            #print-section, #print-section * { visibility: visible; }
+            #print-section { position: absolute; left: 0; top: 0; width: 100%; }
+            .no-print { display: none !important; }
+            .label-page { page-break-after: always; display: flex; flex-wrap: wrap; justify-content: center; }
+            .etiqueta {
+                width: 9.5cm; height: 4.8cm; border: 1px solid #000; margin: 0.1cm;
+                padding: 10px; box-sizing: border-box; display: flex; flex-direction: column;
+                font-family: Arial, sans-serif; position: relative; overflow: hidden;
+            }
+        }
+
+        .etiqueta-preview { width: 320px; border: 2px solid #334155; border-radius: 8px; padding: 15px; background: white; margin-bottom: 10px; }
+        
+        #ai-loader { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(15, 23, 42, 0.9); z-index: 12000; align-items: center; justify-content: center; flex-direction: column; color: white; backdrop-filter: blur(5px); }
+    </style>
+</head>
+<body>
+
+    <div id="ai-loader">
+        <div class="spinner-border text-info" style="width: 4rem; height: 4rem;"></div>
+        <h3 class="mt-4 fw-bold">Processando com IA...</h3>
+    </div>
+
+    <!-- Container de Impressão (Invisível na tela) -->
+    <div id="print-section" class="d-none"></div>
+
+    <div class="os-titlebar">
+        <div class="d-flex align-items-center gap-2">
+            <i class="bi bi-cpu-fill text-info"></i>
+            <span style="font-weight: 800; font-size: 1.1rem; color: #fff;">M-SING <span class="text-primary">PRO</span></span>
+        </div>
+        <small id="status-save" class="text-success"><i class="bi bi-cloud-check"></i> Sincronizado Local</small>
+    </div>
+
+    <div class="browser-tabs">
+        <div class="b-tab active" onclick="abrirAba('dashboard')"><i class="bi bi-grid-1x2-fill"></i> PCP</div>
+        <div class="b-tab" onclick="abrirAba('importador')"><i class="bi bi-file-earmark-plus"></i> 1. Contrato</div>
+        <div class="b-tab" onclick="abrirAba('fiscal')"><i class="bi bi-rulers"></i> 2. Fiscal (Obra)</div>
+        <div class="b-tab" onclick="abrirAba('tecnica')"><i class="bi bi-gear-fill"></i> 3. Engenharia</div>
+        <div class="b-tab" onclick="abrirAba('relatorios')"><i class="bi bi-printer-fill"></i> 4. O.P & Etiquetas</div>
+    </div>
+
+    <div class="global-toolbar">
+        <select id="globalProjetoSelector" class="form-select border-primary fw-bold text-primary" style="width: 350px;" onchange="selecionarProjetoGlobal(this.value)"></select>
+        <button class="btn btn-sm btn-outline-danger" onclick="limparBanco()"><i class="bi bi-trash"></i> Reset</button>
+    </div>
+
+    <div id="screens-container">
+        
+        <!-- DASHBOARD -->
+        <div id="screen-dashboard" class="app-screen active">
+            <h4 class="fw-bold mb-4">Painel de Controle de Produção</h4>
+            <div class="row g-3" id="kanbanPCPContainer"></div>
+        </div>
+
+        <!-- EDITOR DE CONTRATO -->
+        <div id="screen-importador" class="app-screen">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <h4 class="fw-bold">Editor de Itens do Contrato</h4>
+                <div class="d-flex gap-2">
+                    <button class="btn btn-sm btn-dark" onclick="addNovaLinhaContrato()"><i class="bi bi-plus"></i> Item Manual</button>
+                    <button class="btn btn-sm btn-success px-4" onclick="salvarEstado()"><i class="bi bi-save"></i> Salvar Tudo</button>
+                </div>
+            </div>
+            <div class="card border-0 shadow-sm overflow-hidden">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-dark">
+                        <tr>
+                            <th>TAG</th>
+                            <th>Código/Tipologia</th>
+                            <th>L (mm)</th>
+                            <th>H (mm)</th>
+                            <th>Qtd Contrato</th>
+                            <th>Cor/Linha</th>
+                            <th>Obs/Pendência</th>
+                            <th>Ação</th>
+                        </tr>
+                    </thead>
+                    <tbody id="editorTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- ESPAÇO DO FISCAL -->
+        <div id="screen-fiscal" class="app-screen">
+            <h4 class="fw-bold mb-3">Medição Técnica (Obra)</h4>
+            <div class="alert alert-warning py-2 small"><i class="bi bi-info-circle"></i> Insira as medidas aferidas reais antes de liberar para a engenharia.</div>
+            <div class="card border-0 shadow-sm">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>TAG</th>
+                            <th>Contrato (LxH)</th>
+                            <th>Saldo</th>
+                            <th class="bg-warning bg-opacity-10">L. Real</th>
+                            <th class="bg-warning bg-opacity-10">H. Real</th>
+                            <th class="bg-warning bg-opacity-10">Qtd Lib.</th>
+                            <th>Ação</th>
+                        </tr>
+                    </thead>
+                    <tbody id="fiscalTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- ENGENHARIA -->
+        <div id="screen-tecnica" class="app-screen">
+            <div class="d-flex justify-content-between mb-3">
+                <h4 class="fw-bold">Engenharia & Detalhamento</h4>
+                <div class="d-flex gap-2">
+                    <input type="text" id="nomeNovaOP" class="form-control form-control-sm" placeholder="Nome da O.P." style="width: 150px;">
+                    <button class="btn btn-sm btn-primary" onclick="gerarOrdemProducao()">Gerar O.P. p/ Fábrica</button>
+                </div>
+            </div>
+            <div class="card border-0 shadow-sm">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th width="30"><input type="checkbox" onclick="toggleAllEng(this.checked)"></th>
+                            <th>TAG</th>
+                            <th>Medida Real</th>
+                            <th>Fila Eng.</th>
+                            <th>Observação/RFI</th>
+                        </tr>
+                    </thead>
+                    <tbody id="engTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+
+        <!-- RELATÓRIOS E ETIQUETAS -->
+        <div id="screen-relatorios" class="app-screen">
+            <h4 class="fw-bold mb-4">Ordens de Produção & Etiquetas</h4>
+            <div id="opsContainer" class="row g-3"></div>
+        </div>
+
+    </div>
+
+    <script>
+        // --- DATA ENGINE (LOCAL STORAGE) ---
+        let db_projetos = JSON.parse(localStorage.getItem('msing_obras')) || [
+            { id: "p1", codigo: "RBG 26-0045", nome: "SEIZA PARAÍSO", projetista: "MARIANO" },
+            { id: "p2", codigo: "RBG 25-0036", nome: "INFINITY-SINCO", projetista: "ERISVALDO" }
+        ];
+
+        let db_itens = JSON.parse(localStorage.getItem('msing_itens')) || {
+            "p1": [
+                { id: "i1", tag: "PA16", cod: "AGLO32-PGR", l: 8460, h: 2250, l_r: null, h_r: null, qtd_c: 1, qtd_l: 0, qtd_op: 0, obs: "", cor: "PRETO", linha: "GOLD" },
+                { id: "i2", tag: "JA08", cod: "GOL-FIX", l: 2060, h: 1090, l_r: null, h_r: null, qtd_c: 5, qtd_l: 0, qtd_op: 0, obs: "", cor: "PRETO", linha: "GOLD" }
+            ]
+        };
+
+        let db_ops = JSON.parse(localStorage.getItem('msing_ops')) || [];
+        let projetoAtivoId = db_projetos[0].id;
+
+        // --- INICIALIZAÇÃO ---
+        window.onload = () => {
+            popularSelectProjetos();
+            selecionarProjetoGlobal(projetoAtivoId);
+        };
+
+        function popularSelectProjetos() {
+            const sel = document.getElementById('globalProjetoSelector');
+            sel.innerHTML = db_projetos.map(p => `<option value="${p.id}">${p.codigo} - ${p.nome}</option>`).join('');
+        }
+
+        function selecionarProjetoGlobal(id) {
+            projetoAtivoId = id;
+            if(!db_itens[id]) db_itens[id] = [];
+            atualizarTelas();
+        }
+
+        function atualizarTelas() {
+            renderEditor();
+            renderFiscal();
+            renderEngenharia();
+            renderDashboard();
+            renderOPs();
+            salvarEstado();
+        }
+
+        function salvarEstado() {
+            localStorage.setItem('msing_obras', JSON.stringify(db_projetos));
+            localStorage.setItem('msing_itens', JSON.stringify(db_itens));
+            localStorage.setItem('msing_ops', JSON.stringify(db_ops));
+            document.getElementById('status-save').innerHTML = '<i class="bi bi-cloud-check"></i> Salvo Localmente';
+        }
+
+        function abrirAba(id) {
+            document.querySelectorAll('.b-tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.app-screen').forEach(s => s.classList.remove('active'));
+            event.currentTarget.classList.add('active');
+            document.getElementById('screen-'+id).classList.add('active');
+        }
+
+        // --- MÓDULO 1: EDITOR ---
+        function renderEditor() {
+            const tbody = document.getElementById('editorTableBody');
+            const itens = db_itens[projetoAtivoId];
+            tbody.innerHTML = itens.map(i => `
+                <tr>
+                    <td><input type="text" class="table-inline-input fw-bold text-primary" value="${i.tag}" onchange="updateItem('${i.id}', 'tag', this.value)"></td>
+                    <td><input type="text" class="table-inline-input" value="${i.cod}" onchange="updateItem('${i.id}', 'cod', this.value)"></td>
+                    <td><input type="number" class="table-inline-input" value="${i.l}" onchange="updateItem('${i.id}', 'l', this.value)"></td>
+                    <td><input type="number" class="table-inline-input" value="${i.h}" onchange="updateItem('${i.id}', 'h', this.value)"></td>
+                    <td><input type="number" class="table-inline-input fw-bold" value="${i.qtd_c}" onchange="updateItem('${i.id}', 'qtd_c', this.value)"></td>
+                    <td><input type="text" class="table-inline-input" value="${i.cor}" onchange="updateItem('${i.id}', 'cor', this.value)"></td>
+                    <td><input type="text" class="table-inline-input pendency-input" value="${i.obs}" placeholder="..." onchange="updateItem('${i.id}', 'obs', this.value)"></td>
+                    <td><button class="btn btn-sm text-danger" onclick="removerItem('${i.id}')"><i class="bi bi-trash"></i></button></td>
+                </tr>
+            `).join('');
+        }
+
+        function updateItem(id, campo, valor) {
+            const item = db_itens[projetoAtivoId].find(x => x.id === id);
+            if(item) item[campo] = valor;
+            salvarEstado();
+        }
+
+        function addNovaLinhaContrato() {
+            db_itens[projetoAtivoId].unshift({ id: 'i'+Date.now(), tag: 'TAG', cod: 'TIPOLOGIA', l: 1000, h: 1000, l_r: null, h_r: null, qtd_c: 1, qtd_l: 0, qtd_op: 0, obs: "", cor: "PRETO", linha: "GOLD" });
+            renderEditor();
+        }
+
+        // --- MÓDULO 2: FISCAL ---
+        function renderFiscal() {
+            const tbody = document.getElementById('fiscalTableBody');
+            tbody.innerHTML = db_itens[projetoAtivoId].map(i => {
+                const saldo = i.qtd_c - i.qtd_l;
+                return `
+                <tr class="${saldo <= 0 ? 'opacity-50' : ''}">
+                    <td class="fw-bold">${i.tag}</td>
+                    <td>${i.l} x ${i.h}</td>
+                    <td class="fw-bold text-danger">${saldo}</td>
+                    <td><input type="number" id="f_l_${i.id}" class="form-control form-control-sm" value="${i.l_r || i.l}" style="width:80px"></td>
+                    <td><input type="number" id="f_h_${i.id}" class="form-control form-control-sm" value="${i.h_r || i.h}" style="width:80px"></td>
+                    <td><input type="number" id="f_q_${i.id}" class="form-control form-control-sm border-warning" placeholder="0" style="width:70px"></td>
+                    <td><button class="btn btn-sm btn-success" onclick="liberarMedicao('${i.id}')">Liberar</button></td>
+                </tr>
+                `;
+            }).join('');
+        }
+
+        function liberarMedicao(id) {
+            const item = db_itens[projetoAtivoId].find(x => x.id === id);
+            const q = parseInt(document.getElementById(`f_q_${id}`).value) || 0;
+            if(q <= 0) return alert("Insira a quantidade");
+
+            item.qtd_l += q;
+            item.l_r = document.getElementById(`f_l_${id}`).value;
+            item.h_r = document.getElementById(`f_h_${id}`).value;
+            
+            atualizarTelas();
+        }
+
+        // --- MÓDULO 3: ENGENHARIA ---
+        function renderEngenharia() {
+            const tbody = document.getElementById('engTableBody');
+            tbody.innerHTML = db_itens[projetoAtivoId].filter(i => (i.qtd_l - i.qtd_op) > 0 || i.obs !== "").map(i => `
+                <tr>
+                    <td><input type="checkbox" class="op-check" value="${i.id}"></td>
+                    <td class="fw-bold">${i.tag}</td>
+                    <td>${i.l_r || i.l} x ${i.h_r || i.h}</td>
+                    <td class="text-danger fw-bold">${i.qtd_l - i.qtd_op} pçs</td>
+                    <td><input type="text" class="table-inline-input pendency-input" value="${i.obs}" onchange="updateItem('${i.id}', 'obs', this.value)"></td>
+                </tr>
+            `).join('');
+        }
+
+        function gerarOrdemProducao() {
+            const selecionados = document.querySelectorAll('.op-check:checked');
+            if(selecionados.length === 0) return alert("Selecione itens");
+
+            const opNome = document.getElementById('nomeNovaOP').value || "OP-"+Math.floor(Math.random()*1000);
+            const novaOP = {
+                id: 'op'+Date.now(),
+                nome: opNome,
+                projeto: db_projetos.find(p => p.id === projetoAtivoId).nome,
+                data: new Date().toLocaleDateString(),
+                itens: []
+            };
+
+            selecionados.forEach(cb => {
+                const item = db_itens[projetoAtivoId].find(x => x.id === cb.value);
+                const qtdFila = item.qtd_l - item.qtd_op;
+                novaOP.itens.push({ ...item, qtd_na_op: qtdFila });
+                item.qtd_op += qtdFila;
+            });
+
+            db_ops.unshift(novaOP);
+            document.getElementById('nomeNovaOP').value = "";
+            atualizarTelas();
+            abrirAba('relatorios');
+        }
+
+        // --- MÓDULO 4: ETIQUETAS ---
+        function renderOPs() {
+            const container = document.getElementById('opsContainer');
+            container.innerHTML = db_ops.map(op => `
+                <div class="col-md-6 col-lg-4">
+                    <div class="card shadow-sm border-0 border-start border-primary border-4 p-3">
+                        <div class="d-flex justify-content-between mb-2">
+                            <h6 class="fw-bold mb-0">${op.nome}</h6>
+                            <small class="text-muted">${op.data}</small>
+                        </div>
+                        <p class="small text-muted mb-2">Obra: ${op.projeto}</p>
+                        <div class="d-flex gap-2">
+                            <button class="btn btn-xs btn-primary w-100 fw-bold" onclick="imprimirEtiquetas('${op.id}')"><i class="bi bi-tags"></i> Imprimir Etiquetas</button>
+                            <button class="btn btn-xs btn-outline-danger" onclick="excluirOP('${op.id}')"><i class="bi bi-trash"></i></button>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function imprimirEtiquetas(opId) {
+            const op = db_ops.find(o => o.id === opId);
+            const printArea = document.getElementById('print-section');
+            printArea.innerHTML = '';
+            printArea.className = 'label-page';
+
+            op.itens.forEach(item => {
+                // Para cada quantidade da peça, gera uma etiqueta
+                for(let i = 1; i <= item.qtd_na_op; i++) {
+                    const qrData = `OBRA:${op.projeto}|TAG:${item.tag}|DIM:${item.l_r}x${item.h_r}`;
+                    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=60x60&data=${encodeURIComponent(qrData)}`;
+                    
+                    printArea.innerHTML += `
+                        <div class="etiqueta">
+                            <div style="display:flex; justify-content:space-between; align-items:start; border-bottom:1px solid #000; padding-bottom:3px; margin-bottom:5px">
+                                <div style="font-size:10px; font-weight:bold">${op.projeto}</div>
+                                <div style="font-size:10px">${op.nome}</div>
+                            </div>
+                            <div style="display:flex; flex:1">
+                                <div style="flex:1">
+                                    <div style="font-size:28px; font-weight:900; line-height:1">${item.tag}</div>
+                                    <div style="font-size:12px; margin-top:5px">${item.cod}</div>
+                                    <div style="font-size:18px; font-weight:bold; margin-top:8px">${item.l_r} x ${item.h_r}</div>
+                                </div>
+                                <div style="text-align:right">
+                                    <img src="${qrUrl}" style="width:60px; height:60px">
+                                    <div style="font-size:10px; font-weight:bold; margin-top:4px">PEÇA ${i} / ${item.qtd_na_op}</div>
+                                </div>
+                            </div>
+                            <div style="font-size:9px; border-top:1px solid #000; padding-top:3px; display:flex; justify-content:space-between">
+                                <span>LINHA: ${item.linha}</span>
+                                <span>COR: ${item.cor}</span>
+                            </div>
+                        </div>
+                    `;
+                }
+            });
+
+            window.print();
+        }
+
+        // --- DASHBOARD ---
+        function renderDashboard() {
+            const container = document.getElementById('kanbanPCPContainer');
+            container.innerHTML = db_projetos.map(p => {
+                const itens = db_itens[p.id] || [];
+                const total = itens.reduce((acc, i) => acc + parseInt(i.qtd_c), 0);
+                const lib = itens.reduce((acc, i) => acc + parseInt(i.qtd_l), 0);
+                const op = itens.reduce((acc, i) => acc + parseInt(i.qtd_op), 0);
+                const perc = total > 0 ? Math.round((op/total)*100) : 0;
+
+                if(total === 0) return '';
+
+                return `
+                    <div class="col-md-4">
+                        <div class="card p-3 border-0 shadow-sm border-top border-primary border-4" onclick="selecionarProjetoGlobal('${p.id}')" style="cursor:pointer">
+                            <h6 class="fw-bold mb-1">${p.nome}</h6>
+                            <small class="text-muted">${p.codigo}</small>
+                            <hr class="my-2">
+                            <div class="d-flex justify-content-between small mb-1">
+                                <span>Produção</span>
+                                <span class="fw-bold">${perc}%</span>
+                            </div>
+                            <div class="progress mb-3" style="height:6px">
+                                <div class="progress-bar" style="width:${perc}%"></div>
+                            </div>
+                            <div class="row text-center g-0">
+                                <div class="col-4 border-end">
+                                    <small class="d-block text-muted" style="font-size:10px">CONTRATO</small>
+                                    <span class="fw-bold">${total}</span>
+                                </div>
+                                <div class="col-4 border-end">
+                                    <small class="d-block text-muted" style="font-size:10px">MEDIDO</small>
+                                    <span class="fw-bold text-success">${lib}</span>
+                                </div>
+                                <div class="col-4">
+                                    <small class="d-block text-muted" style="font-size:10px">FÁBRICA</small>
+                                    <span class="fw-bold text-primary">${op}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function limparBanco() {
+            if(confirm("Deseja resetar todos os dados salvos?")) {
+                localStorage.clear();
+                location.reload();
+            }
+        }
+
+        function excluirOP(id) {
+            if(confirm("Excluir esta Ordem de Produção?")) {
+                db_ops = db_ops.filter(o => o.id !== id);
+                atualizarTelas();
+            }
+        }
+
+        function removerItem(id) {
+            db_itens[projetoAtivoId] = db_itens[projetoAtivoId].filter(i => i.id !== id);
+            atualizarTelas();
+        }
+
+        function toggleAllEng(val) {
+            document.querySelectorAll('.op-check').forEach(c => c.checked = val);
+        }
+    </script>
+</body>
+</html>
